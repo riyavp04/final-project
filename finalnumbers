@@ -1,0 +1,146 @@
+import random
+import networkx as nx
+import numpy as np
+
+# Agent states
+IGNORANT = "Ignorant"
+SPREADER = "Spreader"
+STIFLER = "Stifler"
+
+# Create a fully connected friendship/affinity network (values -1 to 1)
+def create_relationships(num_agents):
+    rel = np.random.uniform(-1, 1, (num_agents, num_agents))
+    np.fill_diagonal(rel, 0)
+    return rel
+
+# Social graph
+def create_network(num_agents, connection_prob=0.1):
+    return nx.erdos_renyi_graph(num_agents, connection_prob)
+
+# Initialize agents
+def initialize_agents(G):
+    for node in G.nodes:
+        G.nodes[node]["state"] = IGNORANT
+        G.nodes[node]["gullibility"] = random.random()  # how easily they accept rumors
+        G.nodes[node]["noise"] = 0  # distortion they currently hold
+
+    starter = random.choice(list(G.nodes))
+    G.nodes[starter]["state"] = SPREADER
+    G.nodes[starter]["noise"] = 0
+
+# Spread step with affinity, gullibility, and noise-dependent rumor believability
+def step(G, relationships, base_spread_prob=0.4, stifle_prob=0.2,
+         noise_increment=0.05, base_rumor_believability=0.8):
+
+    new_states = {}
+    new_noise = {}
+
+    for node in G.nodes:
+        state = G.nodes[node]["state"]
+
+        if state == SPREADER:
+            neighbors = list(G.neighbors(node))
+
+            friends = [n for n in neighbors if relationships[node][n] > 0.5]
+            enemies = [n for n in neighbors if relationships[node][n] < -0.5]
+            neutrals = [n for n in neighbors if -0.5 <= relationships[node][n] <= 0.5]
+
+            # Spread priority: friends → enemies → neutrals
+            ordered_targets = friends + enemies + neutrals
+
+            for neighbor in ordered_targets:
+
+                if G.nodes[neighbor]["state"] != IGNORANT:
+                    continue
+
+                affinity = relationships[node][neighbor]
+
+                if affinity < -0.9:
+                    continue
+
+                if affinity > 0.9:
+                    prob = 1.0
+                else:
+                    prob = base_spread_prob
+
+                    if affinity > 0.5:
+                        prob += 0.2
+                    if affinity < -0.5:
+                        prob -= 0.2
+
+                    # Rumor believability decreases with noise
+                    noise = G.nodes[node]["noise"]
+                    noise_penalty = 1 / (1 + noise)
+                    rumor_believability = base_rumor_believability * noise_penalty
+                    rumor_believability = max(0, min(1, rumor_believability))
+
+                    prob *= rumor_believability * G.nodes[neighbor]["gullibility"]
+
+                prob = max(0, min(1, prob))
+
+                if random.random() < prob:
+                    new_states[neighbor] = SPREADER
+                    noise_added = random.uniform(0, 0.9)
+                    new_noise[neighbor] = G.nodes[node]["noise"] + noise_added
+
+            if random.random() < stifle_prob:
+                new_states[node] = STIFLER
+
+    for node, new_state in new_states.items():
+        G.nodes[node]["state"] = new_state
+    for node, noise in new_noise.items():
+        G.nodes[node]["noise"] = noise
+
+
+# Run full simulation ONCE
+def run_simulation(steps=30, num_agents=100):
+    G = create_network(num_agents)
+    relationships = create_relationships(num_agents)
+    initialize_agents(G)
+
+    noise_over_time = []
+
+    for _ in range(steps):
+        avg_noise = np.mean([G.nodes[n]["noise"] for n in G.nodes])
+        noise_over_time.append(avg_noise)
+        step(G, relationships)
+
+    final_counts = {
+        IGNORANT: sum(1 for n in G.nodes if G.nodes[n]["state"] == IGNORANT),
+        SPREADER: sum(1 for n in G.nodes if G.nodes[n]["state"] == SPREADER),
+        STIFLER: sum(1 for n in G.nodes if G.nodes[n]["state"] == STIFLER),
+    }
+
+    return final_counts, noise_over_time[-1]
+
+# -------------------------
+# RUN SIMULATION 100 TIMES
+# -------------------------
+
+num_runs = 100
+
+results_ignorant = []
+results_spreader = []
+results_stifler = []
+results_noise = []
+
+for _ in range(num_runs):
+    final_counts, final_noise = run_simulation()
+
+    results_ignorant.append(final_counts[IGNORANT])
+    results_spreader.append(final_counts[SPREADER])
+    results_stifler.append(final_counts[STIFLER])
+    results_noise.append(final_noise)
+
+# Compute averages
+avg_ignorant = np.mean(results_ignorant)
+avg_spreader = np.mean(results_spreader)
+avg_stifler = np.mean(results_stifler)
+avg_noise = np.mean(results_noise)
+
+# Print results
+print("---- AVERAGE RESULTS ACROSS", num_runs, "RUNS ----")
+print(f"Average Ignorant: {avg_ignorant:.2f}")
+print(f"Average Spreader: {avg_spreader:.2f}")
+print(f"Average Stifler: {avg_stifler:.2f}")
+print(f"Average Final Noise: {avg_noise:.4f}")
